@@ -5,9 +5,7 @@ import time
 
 from notion_client import Client
 import pendulum
-from retrying import retry
-from datetime import timedelta
-from weread2notionpro.utils  import (
+from weread2notionpro.utils import (
     format_date,
     get_date,
     get_first_and_last_day_of_month,
@@ -20,7 +18,11 @@ from weread2notionpro.utils  import (
     get_title,
     timestamp_to_date,
     get_property_value,
+    retry_with_backoff,
+    NOTION_RATE_LIMITER,
 )
+from datetime import timedelta
+ 
 
 TAG_ICON_URL = "https://www.notion.so/icons/tag_gray.svg"
 USER_ICON_URL = "https://www.notion.so/icons/user-circle-filled_gray.svg"
@@ -112,6 +114,7 @@ class NotionHelper:
             raise Exception(f"获取NotionID失败，请检查输入的Url是否正确")
 
     def search_database(self, block_id):
+        NOTION_RATE_LIMITER.acquire()
         children = self.client.blocks.children.list(block_id=block_id)["results"]
         # 遍历子块
         for child in children:
@@ -129,6 +132,7 @@ class NotionHelper:
 
     def update_book_database(self):
         """更新数据库"""
+        NOTION_RATE_LIMITER.acquire()
         response = self.client.databases.retrieve(database_id=self.book_database_id)
         id = response.get("id")
         properties = response.get("properties")
@@ -160,6 +164,7 @@ class NotionHelper:
             update_properties["豆瓣短评"] = {"rich_text": {}}
         """NeoDB先不添加了，现在受众还不广，可能有的小伙伴不知道是干什么的"""
         if len(update_properties) > 0:
+            NOTION_RATE_LIMITER.acquire()
             self.client.databases.update(database_id=id, properties=update_properties)
 
     def create_database(self):
@@ -184,6 +189,7 @@ class NotionHelper:
             },
         }
         parent = parent = {"page_id": self.page_id, "type": "page_id"}
+        NOTION_RATE_LIMITER.acquire()
         self.read_database_id = self.client.databases.create(
             parent=parent,
             title=title,
@@ -229,6 +235,7 @@ class NotionHelper:
             "最后同步时间": {"date": {}},
         }
         parent = parent = {"page_id": self.page_id, "type": "page_id"}
+        NOTION_RATE_LIMITER.acquire()
         self.setting_database_id = self.client.databases.create(
             parent=parent,
             title=title,
@@ -251,6 +258,7 @@ class NotionHelper:
             self.sync_bookmark = get_property_value(remote_properties.get("同步书签"))
             self.block_type = get_property_value(remote_properties.get("样式"))
             page_id = existing_pages[0].get("id")
+            NOTION_RATE_LIMITER.acquire()
             self.client.pages.update(page_id=page_id, properties=properties)
         else:
             properties["根据划线颜色设置文字颜色"] = {"checkbox": True}
@@ -265,6 +273,7 @@ class NotionHelper:
 
     def update_heatmap(self, block_id, url):
         # 更新 image block 的链接
+        NOTION_RATE_LIMITER.acquire()
         return self.client.blocks.update(block_id=block_id, embed={"url": url})
 
     def get_week_relation_id(self, date):
@@ -325,11 +334,11 @@ class NotionHelper:
         if key in self.__cache:
             return self.__cache.get(key)
         filter = {"property": "标题", "title": {"equals": name}}
-        response = self.client.databases.query(database_id=id, filter=filter)
+        response = self.query(database_id=id, filter=filter)
         if len(response.get("results")) == 0:
             parent = {"database_id": id, "type": "database_id"}
             properties["标题"] = get_title(name)
-            page_id = self.client.pages.create(
+            page_id = self.create_page(
                 parent=parent, properties=properties, icon=get_icon(icon)
             ).get("id")
         else:
@@ -401,56 +410,65 @@ class NotionHelper:
         parent = {"database_id": self.chapter_database_id, "type": "database_id"}
         self.create_page(parent, properties, icon)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def update_book_page(self, page_id, properties):
         return self.client.pages.update(page_id=page_id, properties=properties)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def update_page(self, page_id, properties, cover):
+        NOTION_RATE_LIMITER.acquire()
         return self.client.pages.update(
             page_id=page_id, properties=properties, cover=cover
         )
 
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def create_page(self, parent, properties, icon):
+        NOTION_RATE_LIMITER.acquire()
         return self.client.pages.create(parent=parent, properties=properties, icon=icon)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def create_book_page(self, parent, properties, icon):
+        NOTION_RATE_LIMITER.acquire()
         return self.client.pages.create(
             parent=parent, properties=properties, icon=icon, cover=icon
         )
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def query(self, **kwargs):
         kwargs = {k: v for k, v in kwargs.items() if v}
+        NOTION_RATE_LIMITER.acquire()
         return self.client.databases.query(**kwargs)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def get_block_children(self, id):
+        NOTION_RATE_LIMITER.acquire()
         response = self.client.blocks.children.list(id)
         return response.get("results")
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def append_blocks(self, block_id, children):
+        NOTION_RATE_LIMITER.acquire()
         return self.client.blocks.children.append(block_id=block_id, children=children)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def append_blocks_after(self, block_id, children, after):
         #奇怪不知道为什么会多插入一个children，没找到问题，先暂时这么解决，搜索是否有parent
+        NOTION_RATE_LIMITER.acquire()
         parent = self.client.blocks.retrieve(after).get("parent")
         if(parent.get("type")=="block_id"):
             after = parent.get("block_id")
+        NOTION_RATE_LIMITER.acquire()
         return self.client.blocks.children.append(
             block_id=block_id, children=children, after=after
         )
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def delete_block(self, block_id):
+        NOTION_RATE_LIMITER.acquire()
         return self.client.blocks.delete(block_id=block_id)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def get_all_book(self):
         """从Notion中获取所有的书籍"""
         results = self.query_all(self.book_database_id)
@@ -478,13 +496,13 @@ class NotionHelper:
             }
         return books_dict
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def query_all_by_book(self, database_id, filter):
         results = []
         has_more = True
         start_cursor = None
         while has_more:
-            response = self.client.databases.query(
+            response = self.query(
                 database_id=database_id,
                 filter=filter,
                 start_cursor=start_cursor,
@@ -495,14 +513,14 @@ class NotionHelper:
             results.extend(response.get("results"))
         return results
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=NOTION_RATE_LIMITER)
     def query_all(self, database_id):
         """获取database中所有的数据"""
         results = []
         has_more = True
         start_cursor = None
         while has_more:
-            response = self.client.databases.query(
+            response = self.query(
                 database_id=database_id,
                 start_cursor=start_cursor,
                 page_size=100,

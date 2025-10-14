@@ -5,7 +5,7 @@ import re
 
 import requests
 from requests.utils import cookiejar_from_dict
-from retrying import retry
+from weread2notionpro.utils import retry_with_backoff, WEREAD_RATE_LIMITER
 from urllib.parse import quote
 
 WEREAD_URL = "https://weread.qq.com/"
@@ -25,12 +25,14 @@ class WeReadApi:
         self.session = requests.Session()
         self.session.cookies = self.parse_cookie_string()
 
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def try_get_cloud_cookie(self, url, id, password):
         if url.endswith("/"):
             url = url[:-1]
         req_url = f"{url}/get/{id}"
         data = {"password": password}
         result = None
+        WEREAD_RATE_LIMITER.acquire()
         response = requests.post(req_url, data=data)
         if response.status_code == 200:
             data = response.json()
@@ -70,8 +72,11 @@ class WeReadApi:
         
         return cookiejar
 
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_bookshelf(self):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(
             "https://i.weread.qq.com/shelf/sync?synckey=0&teenmode=0&album=1&onlyBookid=0"
         )
@@ -86,10 +91,12 @@ class WeReadApi:
         if( errcode== -2012 or errcode==-2010):
             print(f"::error::微信读书Cookie过期了，请参考文档重新设置。https://mp.weixin.qq.com/s/B_mqLUZv7M1rmXRsMlBf7A")
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_notebooklist(self):
         """获取笔记本列表"""
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_NOTEBOOKS_URL)
         if r.ok:
             data = r.json()
@@ -101,11 +108,13 @@ class WeReadApi:
             self.handle_errcode(errcode)
             raise Exception(f"Could not get notebook list {r.text}")
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_bookinfo(self, bookId):
         """获取书的详情"""
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
         params = dict(bookId=bookId)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_BOOK_INFO, params=params)
         if r.ok:
             return r.json()
@@ -115,10 +124,12 @@ class WeReadApi:
             print(f"Could not get book info {r.text}")
 
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_bookmark_list(self, bookId):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
         params = dict(bookId=bookId)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_BOOKMARKLIST_URL, params=params)
         if r.ok:
             with open("bookmark.json","w") as f:
@@ -130,8 +141,9 @@ class WeReadApi:
             self.handle_errcode(errcode)
             raise Exception(f"Could not get {bookId} bookmark list")
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_read_info(self, bookId):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
         params = dict(
             noteCount=1,
@@ -150,6 +162,7 @@ class WeReadApi:
             "osver":"12",
             "User-Agent": "WeRead/8.2.5 WRBrand/xiaomi Dalvik/2.1.0 (Linux; U; Android 12; Redmi Note 7 Pro Build/SQ3A.220705.004)",
         }
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_READ_INFO_URL,headers=headers, params=params)
         if r.ok:
             return r.json()
@@ -158,10 +171,12 @@ class WeReadApi:
             self.handle_errcode(errcode)
             raise Exception(f"get {bookId} read info failed {r.text}")
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_review_list(self, bookId):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
         params = dict(bookId=bookId, listType=11, mine=1, syncKey=0)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_REVIEW_LIST_URL, params=params)
         if r.ok:
             reviews = r.json().get("reviews")
@@ -179,8 +194,11 @@ class WeReadApi:
 
 
     
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_api_data(self):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.get(WEREAD_HISTORY_URL)
         if r.ok:
             return r.json()
@@ -191,10 +209,12 @@ class WeReadApi:
 
     
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry_with_backoff(limiter=WEREAD_RATE_LIMITER)
     def get_chapter_info(self, bookId):
+        WEREAD_RATE_LIMITER.acquire()
         self.session.get(WEREAD_URL)
         body = {"bookIds": [bookId], "synckeys": [0], "teenmode": 0}
+        WEREAD_RATE_LIMITER.acquire()
         r = self.session.post(WEREAD_CHAPTER_INFO, json=body)
         if (
             r.ok

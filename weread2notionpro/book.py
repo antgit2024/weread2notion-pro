@@ -1,6 +1,7 @@
 import pendulum
 from weread2notionpro.notion_helper import NotionHelper
 from weread2notionpro.weread_api import WeReadApi
+from weread2notionpro.utils import WEREAD_RATE_LIMITER, NOTION_RATE_LIMITER
 from weread2notionpro import utils
 from weread2notionpro.config import book_properties_type_dict, tz
 
@@ -140,8 +141,10 @@ def insert_to_notion(page_id, timestamp, duration, book_database_id):
         "书架": utils.get_relation([book_database_id]),
     }
     if page_id != None:
+        NOTION_RATE_LIMITER.acquire()
         notion_helper.client.pages.update(page_id=page_id, properties=properties)
     else:
+        NOTION_RATE_LIMITER.acquire()
         notion_helper.client.pages.create(
             parent=parent,
             icon=utils.get_icon("https://www.notion.so/icons/target_red.svg"),
